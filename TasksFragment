@@ -1,0 +1,815 @@
+package com.example.progresstaskmanager.ui.tasks;
+
+import android.app.AlertDialog;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.LayoutInflater;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.animation.AnimationUtils;
+import android.widget.AdapterView;
+import android.widget.DatePicker;
+import android.widget.RelativeLayout;
+import android.widget.TextView;
+import android.widget.Spinner;
+import android.widget.ExpandableListAdapter;
+import android.widget.ExpandableListView;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+
+import androidx.annotation.NonNull;
+import androidx.fragment.app.Fragment;
+import androidx.lifecycle.ViewModelProvider;
+import androidx.viewpager2.widget.ViewPager2;
+
+import com.example.progresstaskmanager.DBManager;
+import com.example.progresstaskmanager.R;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.snackbar.Snackbar;
+import android.app.Dialog;
+import android.widget.TimePicker;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.ListView;
+import android.widget.EditText;
+import android.widget.Toast;
+
+import java.util.Calendar;
+import java.util.Objects;
+
+import com.example.progresstaskmanager.databinding.FragmentTasksBinding;
+import com.jaredrummler.android.colorpicker.ColorPickerDialog;
+import com.jaredrummler.android.colorpicker.ColorShape;
+import com.jaredrummler.android.colorpicker.ColorPickerDialogListener;
+
+public class TasksFragment extends Fragment {
+
+    private static final int ANIM_DURATION = 300;
+    private static final float SCALE_UP = 1.05f;
+    private static final float SCALE_DOWN = 0.95f;
+
+    private MaterialButton addTaskButton;
+    private ListView listGroupView;
+    private static HashMap<Integer, GroupView> listGroups;
+    private static View root;
+    private EditText findText;
+    private static ExpandableListView expandableListViewExample;
+    private static ExpandableListAdapter expandableListAdapter;
+    private static List<GroupView> expandableTitleList;
+    private static HashMap<GroupView, List<TasksView>> expandableDetailList;
+    private FragmentTasksBinding binding;
+
+    @Override
+    public View onCreateView(@NonNull LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
+        DashboardViewModel dashboardViewModel = new ViewModelProvider(this).get(DashboardViewModel.class);
+        binding = FragmentTasksBinding.inflate(inflater, container, false);
+        root = binding.getRoot();
+
+        initializeViews();
+        setupExpandableListView();
+        setupListeners();
+
+        return root;
+    }
+
+    private void initializeViews() {
+        addTaskButton = binding.addTaskButton;
+        expandableListViewExample = root.findViewById(R.id.expandableListViewSample);
+        findText = binding.findTextEdit;
+
+        if (android.os.Build.VERSION.SDK_INT <
+                android.os.Build.VERSION_CODES.JELLY_BEAN_MR2) {
+            expandableListViewExample.setIndicatorBounds(870, 0);
+        } else {
+            expandableListViewExample.setIndicatorBoundsRelative(870, 0);
+        }
+    }
+
+    private void setupExpandableListView() {
+        listGroups = ExpandableListDataItems.getGroupsData(root.getContext());
+        expandableDetailList = ExpandableListDataItems.getData(root.getContext(), listGroups, "");
+        expandableTitleList = new ArrayList<>(expandableDetailList.keySet());
+        Collections.sort(expandableTitleList, new GroupView.Sortby());
+
+        expandableListAdapter = new CustomizedExpandableListAdapter(root.getContext(), expandableTitleList, expandableDetailList) {
+            @Override
+            public View getChildView(int groupPosition, int childPosition, boolean isLastChild,
+                                     View convertView, ViewGroup parent) {
+                View view = super.getChildView(groupPosition, childPosition, isLastChild, convertView, parent);
+
+                // Анимация появления дочерних элементов
+                view.setAlpha(0f);
+                view.animate()
+                        .alpha(1f)
+                        .setDuration(ANIM_DURATION)
+                        .setStartDelay(childPosition * 50L)
+                        .start();
+
+                return view;
+            }
+        };
+
+        expandableListViewExample.setAdapter(expandableListAdapter);
+        expandGroups();
+    }
+    private void expandGroups() {
+        for (int i = 0; i < expandableTitleList.size(); i++) {
+            if (expandableTitleList.get(i).getGroupOpened()) {
+                expandableListViewExample.expandGroup(i);
+            }
+        }
+    }
+
+    private void setupListeners() {
+        addTaskButton.setOnClickListener(v -> {
+            v.animate()
+                    .scaleX(SCALE_UP)
+                    .scaleY(SCALE_UP)
+                    .setDuration(ANIM_DURATION / 2)
+                    .withEndAction(() -> v.animate()
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .setDuration(ANIM_DURATION / 2)
+                            .start())
+                    .start();
+
+            openCreateTaskDialog(null);
+        });
+
+        expandableListViewExample.setOnGroupExpandListener(groupPosition -> {
+            if (Objects.equals(findText.getText().toString(), "")) {
+                updateGroupExpandedStatus(expandableTitleList.get(groupPosition).getGroupId(), "true");
+            }
+        });
+
+        findText.addTextChangedListener(new TextWatcher() {
+
+            @Override
+            public void afterTextChanged(Editable s) {}
+
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                expandableListViewExample.animate()
+                        .alpha(0.5f)
+                        .setDuration(ANIM_DURATION / 2)
+                        .withEndAction(() -> {
+                            refreshAdapter(s.toString());
+                            expandableListViewExample.animate()
+                                    .alpha(1f)
+                                    .setDuration(ANIM_DURATION / 2)
+                                    .start();
+                        })
+                        .start();
+            }
+        });
+
+        expandableListViewExample.setOnGroupCollapseListener(groupPosition ->
+                updateGroupExpandedStatus(expandableTitleList.get(groupPosition).getGroupId(), "false")
+        );
+
+        expandableListViewExample.setOnItemLongClickListener((parent, view, position, id) -> {
+            int itemType = ExpandableListView.getPackedPositionType(id);
+
+            if (itemType == ExpandableListView.PACKED_POSITION_TYPE_CHILD) {
+                handleChildItemLongClick(id);
+                return true;
+            } else if (itemType == ExpandableListView.PACKED_POSITION_TYPE_GROUP) {
+                handleGroupItemLongClick(id);
+                return true;
+            }
+            return false;
+        });
+
+        expandableListViewExample.setOnChildClickListener((parent, v, groupPosition, childPosition, id) -> {
+            openCreateTaskDialog(expandableDetailList.get(expandableTitleList.get(groupPosition)).get(childPosition));
+            return false;
+        });
+    }
+
+    private void updateGroupExpandedStatus(int groupId, String expanded) {
+        DBManager dbManager = new DBManager(root.getContext());
+        dbManager.open();
+        dbManager.updateGroupExpanded(groupId, expanded);
+        dbManager.close();
+    }
+
+    private void handleChildItemLongClick(long id) {
+        int childPosition = ExpandableListView.getPackedPositionChild(id);
+        int groupPosition = ExpandableListView.getPackedPositionGroup(id);
+
+        TasksView task = expandableDetailList.get(expandableTitleList.get(groupPosition)).get(childPosition);
+
+        showDeleteConfirmationDialog(
+                "Вы уверены, что хотите удалить задачу \"" + task.getTaskName() + "\"?",
+                () -> {
+                    DBManager dbManager = new DBManager(root.getContext());
+                    dbManager.open();
+                    dbManager.deleteTask(task.getTaskId());
+                    dbManager.close();
+                    refreshAdapter(findText.getText().toString());
+                }
+        );
+    }
+
+
+    private void handleGroupItemLongClick(long id) {
+        int groupPosition = ExpandableListView.getPackedPositionGroup(id);
+        int groupId = expandableTitleList.get(groupPosition).getGroupId();
+        String groupName = expandableTitleList.get(groupPosition).getGroupTitle();
+
+        if (groupId != 1 && groupId != 2) {
+            if (expandableDetailList.get(expandableTitleList.get(groupPosition)).size() == 0) {
+                showDeleteConfirmationDialog(
+                        "Вы уверены, что хотите удалить группу \"" + groupName + "\"?",
+                        () -> {
+                            DBManager dbManager = new DBManager(root.getContext());
+                            dbManager.open();
+                            dbManager.deleteGroup(groupId);
+                            dbManager.close();
+                            refreshAdapter(findText.getText().toString());
+                        }
+                );
+            } else {
+                Toast.makeText(root.getContext(), "Нельзя удалить группу с задачами", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    private void showDeleteConfirmationDialog(String message, Runnable onConfirm) {
+        AlertDialog dialog = new AlertDialog.Builder(requireContext())
+                .setTitle("Подтверждение удаления")
+                .setMessage(message)
+                .setPositiveButton("Удалить", (d, which) -> {
+                    onConfirm.run();
+                    showUndoSnackbar();
+                })
+                .setNegativeButton("Отмена", null)
+                .create();
+
+        dialog.setOnShowListener(d -> {
+            Button positiveButton = ((AlertDialog)d).getButton(AlertDialog.BUTTON_POSITIVE);
+            Button negativeButton = ((AlertDialog)d).getButton(AlertDialog.BUTTON_NEGATIVE);
+
+            // Анимация кнопок
+            setupButtonAnimation(positiveButton);
+            setupButtonAnimation(negativeButton);
+        });
+
+        dialog.show();
+
+        // Анимация появления диалога
+        dialog.getWindow().setWindowAnimations(R.style.DialogAnimation);
+    }
+    private void setupButtonAnimation(Button button) {
+        button.setOnTouchListener((v, event) -> {
+            switch (event.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    v.animate()
+                            .scaleX(SCALE_DOWN)
+                            .scaleY(SCALE_DOWN)
+                            .setDuration(ANIM_DURATION)
+                            .start();
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    v.animate()
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .setDuration(ANIM_DURATION)
+                            .start();
+                    break;
+            }
+            return false;
+        });
+    }
+    private void showUndoSnackbar() {
+        Snackbar snackbar = Snackbar.make(root, "Элемент удален", Snackbar.LENGTH_LONG)
+                .setAction("Отменить", v -> {
+                    // Анимация перед восстановлением
+                    v.animate()
+                            .scaleX(SCALE_UP)
+                            .scaleY(SCALE_UP)
+                            .setDuration(ANIM_DURATION / 2)
+                            .withEndAction(() -> {
+                                v.animate()
+                                        .scaleX(1f)
+                                        .scaleY(1f)
+                                        .setDuration(ANIM_DURATION / 2)
+                                        .start();
+
+                                // Восстановление элемента
+                                DBManager dbManager = new DBManager(root.getContext());
+                                dbManager.open();
+                                dbManager.undoLastDelete();
+                                dbManager.close();
+                                refreshAdapter(findText.getText().toString());
+                            })
+                            .start();
+                });
+
+        // Анимация появления Snackbar
+        View snackbarView = snackbar.getView();
+        snackbarView.setAlpha(0f);
+        snackbarView.animate()
+                .alpha(1f)
+                .setDuration(ANIM_DURATION)
+                .start();
+
+        snackbar.show();
+    }
+
+    private void openCreateTaskDialog(TasksView task) {
+        final Dialog dialog = new Dialog(getActivity());
+        dialog.setTitle("Создать задачу");
+        dialog.setContentView(R.layout.create_new_task_form);
+        setupDialogWindow(dialog);
+
+        EditText editText = dialog.findViewById(R.id.edit_pop);
+        Button submitButton = dialog.findViewById(R.id.submitButton);
+        MaterialButton notificateButton = dialog.findViewById(R.id.notificateButton);
+        MaterialButton colorButton = dialog.findViewById(R.id.colorButton);
+        MaterialButton groupButton = dialog.findViewById(R.id.groupButton);
+        TextView idGroupTask = dialog.findViewById(R.id.idGroupTask);
+
+        dialog.findViewById(R.id.view).setBackgroundColor(Color.WHITE);
+        notificateButton.setText("Напоминание");
+        groupButton.setText("Добавить в группу");
+        ColorStateList buttonBackground = groupButton.getBackgroundTintList();
+
+        final int[] colorSelect = {Color.WHITE};
+        if (task != null) {
+            setupTaskEditMode(task, editText, notificateButton, idGroupTask, colorSelect, colorButton, groupButton, buttonBackground);
+        }
+
+        editText.requestFocus();
+
+        notificateButton.setOnClickListener(v -> {
+            if (notificateButton.getText().toString().equals("Напоминание")) {
+                openNotificationDialog(notificateButton);
+            } else {
+                notificateButton.setText("Напоминание");
+                notificateButton.setIconResource(R.drawable.baseline_access_alarm_24);
+            }
+        });
+
+        groupButton.setOnClickListener(v -> handleGroupButtonClick(
+                groupButton, colorButton, idGroupTask, editText, notificateButton, buttonBackground, colorSelect, dialog
+        ));
+
+        colorButton.setOnClickListener(v -> {
+            if (groupButton.getText().toString().equals("Добавить в группу")) {
+                showColorPickerDialog(colorButton, dialog, editText, groupButton, notificateButton, colorSelect);
+            } else {
+                Toast.makeText(root.getContext(), "Нельзя менять цвет задачи, которая находится в группе", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        submitButton.setOnClickListener(v -> handleTaskSubmission(
+                editText, task, idGroupTask, notificateButton, groupButton, colorSelect, dialog
+        ));
+
+        dialog.show();
+    }
+
+    private void setupDialogWindow(Dialog dialog) {
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        dialog.getWindow().setWindowAnimations(R.style.DialogAnimation);
+    }
+
+    private void setupTaskEditMode(TasksView task, EditText editText, MaterialButton notificateButton,
+                                   TextView idGroupTask, int[] colorSelect, MaterialButton colorButton,
+                                   MaterialButton groupButton, ColorStateList buttonBackground) {
+        editText.setText(task.getTaskName());
+        colorSelect[0] = task.getTaskColorId();
+        String groupText = task.getTaskGroup().getGroupTitle();
+        String dateText = task.getTaskDate();
+
+        idGroupTask.setText(String.valueOf(task.getTaskGroup().getGroupId()));
+
+        if (colorSelect[0] != Color.WHITE) {
+            applyColorToViews(colorSelect[0], editText, notificateButton, groupButton, colorButton);
+        }
+
+        if (!Objects.equals(groupText, "") && !Objects.equals(groupText, "Завершеные") && !Objects.equals(groupText, "Задачи")) {
+            groupButton.setText(groupText);
+            colorButton.setIconResource(0);
+            groupButton.setIconResource(R.drawable.baseline_close_24);
+        }
+
+        if (!Objects.equals(dateText, "")) {
+            notificateButton.setText(task.getTaskDate());
+        }
+    }
+
+    private void applyColorToViews(int color, EditText editText, MaterialButton... buttons) {
+        for (MaterialButton button : buttons) {
+            button.getBackground().mutate().setTint(color);
+        }
+        editText.getBackground().mutate().setTint(color);
+    }
+
+    private void handleGroupButtonClick(MaterialButton groupButton, MaterialButton colorButton,
+                                        TextView idGroupTask, EditText editText, MaterialButton notificateButton,
+                                        ColorStateList buttonBackground, int[] colorSelect, Dialog dialog) {
+        if (groupButton.getText().toString().equals("Добавить в группу")) {
+            openGroupsDialog(groupButton, colorButton, idGroupTask, editText, notificateButton);
+        } else {
+            resetGroupButton(groupButton, colorButton, buttonBackground, colorSelect, notificateButton, dialog, editText);
+        }
+    }
+
+    private void resetGroupButton(MaterialButton groupButton, MaterialButton colorButton,
+                                  ColorStateList buttonBackground, int[] colorSelect,
+                                  MaterialButton notificateButton, Dialog dialog, EditText editText) {
+        groupButton.setText("Добавить в группу");
+        groupButton.getBackground().setTintList(buttonBackground);
+        colorButton.getBackground().setTintList(buttonBackground);
+        groupButton.setIconResource(R.drawable.sharp_ad_group_24);
+        colorButton.setIconResource(R.drawable.baseline_colorize_24);
+
+        colorSelect[0] = Color.WHITE;
+        notificateButton.getBackground().setTintList(buttonBackground);
+        dialog.findViewById(R.id.view).setBackgroundColor(Color.WHITE);
+        editText.getBackground().mutate().setTintList(buttonBackground);
+    }
+
+    private void showColorPickerDialog(MaterialButton colorButton, Dialog dialog,
+                                       EditText editText, MaterialButton groupButton,
+                                       MaterialButton notificateButton, int[] colorSelect) {
+        ColorPickerDialog colorPickerDialog = ColorPickerDialog.newBuilder()
+                .setColor(Color.RED)
+                .setDialogType(ColorPickerDialog.TYPE_PRESETS)
+                .setAllowCustom(false)
+                .setAllowPresets(false)
+                .setShowColorShades(false)
+                .setShowAlphaSlider(false)
+                .setColorShape(ColorShape.CIRCLE)
+                .setDialogId(1)
+                .create();
+
+        colorPickerDialog.setColorPickerDialogListener(new ColorPickerDialogListener() {
+            @Override
+            public void onColorSelected(int dialogId, int color) {
+                if (color != Color.WHITE) {
+                    colorButton.getBackground().setTint(color);
+                    dialog.findViewById(R.id.view).setBackgroundColor(color);
+                    editText.getBackground().mutate().setTint(color);
+                    groupButton.getBackground().setTint(color);
+                    notificateButton.getBackground().setTint(color);
+                }
+                colorSelect[0] = color;
+            }
+
+            @Override
+            public void onDialogDismissed(int dialogId) {}
+        });
+        colorPickerDialog.show(getActivity().getSupportFragmentManager(), "COLOR_PICKER_EDT");
+    }
+
+    private void handleTaskSubmission(EditText editText, TasksView task, TextView idGroupTask,
+                                      MaterialButton notificateButton, MaterialButton groupButton,
+                                      int[] colorSelect, Dialog dialog) {
+        String nameTask = editText.getText().toString();
+        if (!nameTask.isEmpty()) {
+            int groupID = Integer.parseInt(idGroupTask.getText().toString());
+            String textDate = notificateButton.getText().toString().equals("Напоминание") ? "" : notificateButton.getText().toString();
+
+            DBManager dbManager = new DBManager(root.getContext());
+            dbManager.open();
+
+            String hexColor;
+            if (groupButton.getText().toString().equals("Добавить в группу")) {
+                hexColor = String.format("#%06X", (0xFFFFFF & colorSelect[0]));
+                groupID = 1;
+            } else {
+                hexColor = String.format("#%06X", (0xFFFFFF & listGroups.get(Integer.parseInt(idGroupTask.getText().toString())).getGroupImageId()));
+            }
+
+            if (task == null) {
+                dbManager.insertTask(nameTask, groupID, hexColor, textDate);
+            } else {
+                dbManager.updateTask(task.getTaskId(), nameTask, groupID, hexColor, textDate);
+            }
+
+            dbManager.close();
+
+            findText.setText("");
+            refreshAdapter("");
+            dialog.dismiss();
+        } else {
+            Toast.makeText(root.getContext(), "Нельзя добовлять пустые задачи", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openCreateGroupDialog() {
+        final Dialog dialog = new Dialog(getActivity());
+        dialog.setContentView(R.layout.create_new_group_form);
+        setupDialogWindow(dialog);
+
+        EditText editText = dialog.findViewById(R.id.edit_pop);
+        Button submitButton = dialog.findViewById(R.id.submitButton);
+        Button backButton = dialog.findViewById(R.id.backButton);
+        Button colorButton = dialog.findViewById(R.id.colorButton);
+
+        dialog.findViewById(R.id.view).setBackgroundColor(Color.WHITE);
+        final int[] colorSelect = {colorButton.getBackgroundTintList().getDefaultColor()};
+
+        editText.requestFocus();
+
+        colorButton.setOnClickListener(v -> showGroupColorPickerDialog(colorButton, dialog, editText, colorSelect));
+
+        backButton.setOnClickListener(v -> dialog.dismiss());
+
+        submitButton.setOnClickListener(v -> {
+            String text = editText.getText().toString();
+            if (!text.isEmpty()) {
+                DBManager dbManager = new DBManager(root.getContext());
+                dbManager.open();
+                String hexColor = String.format("#%06X", (0xFFFFFF & colorSelect[0]));
+                dbManager.insertGroup(text, hexColor, "true", 2);
+                dbManager.close();
+
+                refreshAdapter(findText.getText().toString());
+                updateGroupsList();
+                dialog.dismiss();
+            } else {
+                Toast.makeText(root.getContext(), "Нельзя добовлять пустые задачи", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        dialog.show();
+    }
+
+    private void showGroupColorPickerDialog(Button colorButton, Dialog dialog, EditText editText, int[] colorSelect) {
+        ColorPickerDialog colorPickerDialog = ColorPickerDialog.newBuilder()
+                .setColor(Color.RED)
+                .setDialogType(ColorPickerDialog.TYPE_PRESETS)
+                .setAllowCustom(false)
+                .setAllowPresets(false)
+                .setShowColorShades(false)
+                .setShowAlphaSlider(false)
+                .setColorShape(ColorShape.CIRCLE)
+                .setDialogId(1)
+                .create();
+
+        colorPickerDialog.setColorPickerDialogListener(new ColorPickerDialogListener() {
+            @Override
+            public void onColorSelected(int dialogId, int color) {
+                colorButton.getBackground().setTint(color);
+                editText.getBackground().mutate().setTint(color);
+                dialog.findViewById(R.id.view).setBackgroundColor(color);
+                colorSelect[0] = color;
+            }
+
+            @Override
+            public void onDialogDismissed(int dialogId) {}
+        });
+        colorPickerDialog.show(getActivity().getSupportFragmentManager(), "COLOR_PICKER_EDT");
+    }
+
+    public static void refreshAdapter(String searchText) {
+        listGroups = ExpandableListDataItems.getGroupsData(root.getContext());
+        expandableDetailList = ExpandableListDataItems.getData(root.getContext(), listGroups, searchText);
+
+        // Фильтрация пустых групп
+        List<GroupView> filteredGroups = new ArrayList<>();
+        for (GroupView group : expandableDetailList.keySet()) {
+            if (!expandableDetailList.get(group).isEmpty() ||
+                    group.getGroupId() == 1 ||
+                    group.getGroupId() == 2) { // Оставляем группы с ID 1 и 2 (основные)
+                filteredGroups.add(group);
+            }
+        }
+
+        Collections.sort(filteredGroups, new GroupView.Sortby());
+        expandableTitleList = filteredGroups;
+        expandableListAdapter = new CustomizedExpandableListAdapter(root.getContext(), expandableTitleList, expandableDetailList);
+        expandableListViewExample.setAdapter(expandableListAdapter);
+
+        // Развертывание групп
+        if(searchText.isEmpty()) {
+            for(int i = 0; i < expandableTitleList.size(); i++) {
+                if(expandableTitleList.get(i).getGroupOpened()) {
+                    expandableListViewExample.expandGroup(i);
+                }
+            }
+        } else {
+            for(int i = 0; i < expandableListAdapter.getGroupCount(); i++) {
+                expandableListViewExample.expandGroup(i);
+            }
+        }
+    }
+
+    private void updateGroupsList() {
+        HashMap<Integer, GroupView> _listGroups = new HashMap<>(listGroups);
+        _listGroups.remove(1);
+        _listGroups.remove(2);
+        GroupsVeiwAdapter groupsVeiwAdapter = new GroupsVeiwAdapter(getActivity(), new ArrayList<>(_listGroups.values()));
+        listGroupView.setAdapter(groupsVeiwAdapter);
+    }
+
+    private void openGroupsDialog(MaterialButton groupButton, MaterialButton colorButton,
+                                  TextView idGroupTask, EditText editText, MaterialButton notificateButton) {
+        final Dialog dialog = new Dialog(getActivity());
+        dialog.setContentView(R.layout.groups_list);
+        setupDialogWindow(dialog);
+
+        listGroupView = dialog.findViewById(R.id.groupsView);
+        MaterialButton addGroupButton = dialog.findViewById(R.id.addGroupButton);
+
+        updateGroupsList();
+
+        listGroupView.setOnItemClickListener((parent, v, position, id) -> {
+            TextView idGroupText = v.findViewById(R.id.idGroup);
+            String text = idGroupText.getText().toString();
+
+            GroupView group = listGroups.get(Integer.valueOf(text));
+            groupButton.setText(group.getGroupTitle());
+            idGroupTask.setText(text);
+            int color = group.getGroupImageId();
+
+            groupButton.setIconResource(R.drawable.baseline_close_24);
+            colorButton.getBackground().setTint(color);
+            groupButton.getBackground().setTint(color);
+            notificateButton.getBackground().setTint(color);
+            editText.getBackground().mutate().setTint(color);
+            colorButton.setIconResource(0);
+
+            dialog.dismiss();
+        });
+        listGroupView.setOnItemLongClickListener((parent, view, position, id) -> {
+            TextView idGroupText = view.findViewById(R.id.idGroup);
+            int groupId = Integer.parseInt(idGroupText.getText().toString());
+
+            new AlertDialog.Builder(getContext())
+                    .setTitle("Удаление группы")
+                    .setMessage("Вы уверены, что хотите удалить эту группу?")
+                    .setPositiveButton("Удалить", (d, which) -> {
+                        DBManager dbManager = new DBManager(getContext());
+                        dbManager.open();
+
+                        // Проверяем, есть ли задачи в группе
+                        if (dbManager.getTasksCountByGroup(groupId) == 0) {
+                            dbManager.deleteGroup(groupId);
+                            refreshAdapter(findText.getText().toString());
+
+                            // Обновляем список групп в диалоге
+                            HashMap<Integer, GroupView> updatedGroups = new HashMap<>(listGroups);
+                            updatedGroups.remove(1);
+                            updatedGroups.remove(2);
+                            updatedGroups.remove(groupId);
+
+                            GroupsVeiwAdapter updatedAdapter = new GroupsVeiwAdapter(
+                                    getActivity(), new ArrayList<>(updatedGroups.values()));
+                            listGroupView.setAdapter(updatedAdapter);
+
+                            Toast.makeText(getContext(), "Группа удалена", Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(getContext(),
+                                    "Нельзя удалить группу с задачами", Toast.LENGTH_SHORT).show();
+                        }
+
+                        dbManager.close();
+                    })
+                    .setNegativeButton("Отмена", null)
+                    .show();
+
+            return true;
+        });
+        addGroupButton.setOnClickListener(v -> openCreateGroupDialog());
+
+        // Анимация элементов списка
+        listGroupView.setLayoutAnimation(AnimationUtils.loadLayoutAnimation(
+                getContext(), R.anim.layout_animation_fall_down));
+
+        dialog.show();
+    }
+
+    private void openNotificationDialog(MaterialButton notificatedButton) {
+        final Dialog dialog = new Dialog(getActivity());
+        dialog.setContentView(R.layout.date_picker);
+        setupDialogWindow(dialog);
+
+        DatePicker datePicker = dialog.findViewById(R.id.datePicker);
+        TextView textView = dialog.findViewById(R.id.textView);
+        Button submitDateButton = dialog.findViewById(R.id.submitDateButton);
+        Button backDateButton = dialog.findViewById(R.id.backDateButton);
+        View indicatorDate = dialog.findViewById(R.id.indicatorDate);
+        View indicatorTime = dialog.findViewById(R.id.indicatorTime);
+        TextView textDateLabel = dialog.findViewById(R.id.textDateLabel);
+        TextView textTimeLabel = dialog.findViewById(R.id.textTimeLabel);
+        ViewPager2 dateTimePager = dialog.findViewById(R.id.dateTimePager);
+
+        final Calendar c = Calendar.getInstance();
+        final int[] _hour = {-1};
+        final int[] _minute = {c.get(Calendar.MINUTE)};
+        final int[] _day = {c.get(Calendar.DAY_OF_MONTH)};
+        final int[] _month = {c.get(Calendar.MONTH)};
+        final int[] _year = {c.get(Calendar.YEAR)};
+
+        String[] mode = {"Никогда", "Каждый день", "По будням", "Каждую неделю", "Каждый месяц"};
+
+        submitDateButton.setOnClickListener(v -> {
+            String formattedTime = formatDateTime(_hour[0], _minute[0], _day[0], _month[0], _year[0]);
+            notificatedButton.setText(formattedTime);
+            notificatedButton.setIconResource(R.drawable.baseline_alarm_off_24);
+            dialog.dismiss();
+        });
+
+        backDateButton.setOnClickListener(v -> dialog.dismiss());
+
+        ArrayAdapter<Object> adapter = new ArrayAdapter<>(getActivity(), android.R.layout.simple_spinner_item, mode);
+        adapter.setDropDownViewResource(R.layout.spinner_item);
+        Spinner spinner = dialog.findViewById(R.id.spinner2);
+        spinner.setAdapter(adapter);
+
+        datePicker.init(_year[0], _month[0], _day[0], (view, year, month, day) -> {
+            _day[0] = day;
+            _month[0] = month;
+            _year[0] = year;
+            updateDateTimeText(textView, _hour[0], _minute[0], day, month, year);
+        });
+
+        TimePicker timePicker = dialog.findViewById(R.id.timePicker);
+        timePicker.setIs24HourView(true);
+        timePicker.setOnTimeChangedListener((view, hourOfDay, minute) -> {
+            _hour[0] = hourOfDay;
+            _minute[0] = minute;
+            updateDateTimeText(textView, hourOfDay, minute, _day[0], _month[0], _year[0]);
+        });
+
+        // Обработчик свайпов
+        dateTimePager.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
+            @Override
+            public void onPageSelected(int position) {
+                updateIndicators(position, indicatorDate, indicatorTime, textDateLabel, textTimeLabel);
+            }
+        });
+
+        // Обработчики кликов на надписях
+        textDateLabel.setOnClickListener(v -> {
+            datePicker.setVisibility(View.VISIBLE);
+            timePicker.setVisibility(View.GONE);
+            indicatorDate.setBackgroundResource(R.drawable.indicator_active);
+            indicatorTime.setBackgroundResource(R.drawable.indicator_inactive);
+            textDateLabel.setTextColor(Color.parseColor("#8BC34A")); // Активный цвет
+            textTimeLabel.setTextColor(Color.parseColor("#666666")); // Неактивный цвет
+            dateTimePager.setCurrentItem(0, true);
+
+        });
+
+        textTimeLabel.setOnClickListener(v -> {
+            timePicker.setVisibility(View.VISIBLE);
+            datePicker.setVisibility(View.GONE);
+            indicatorDate.setBackgroundResource(R.drawable.indicator_inactive);
+            indicatorTime.setBackgroundResource(R.drawable.indicator_active);
+            textDateLabel.setTextColor(Color.parseColor("#666666")); // Неактивный цвет
+            textTimeLabel.setTextColor(Color.parseColor("#8BC34A")); // Активный цвет
+            dateTimePager.setCurrentItem(1, true);
+
+
+        });
+        dialog.show();
+    }
+    private void updateIndicators(int position, View indicatorDate, View indicatorTime,
+                                  TextView textDateLabel, TextView textTimeLabel) {
+        if (position == 0) {
+            indicatorDate.setBackgroundResource(R.drawable.indicator_active);
+            indicatorTime.setBackgroundResource(R.drawable.indicator_inactive);
+            textDateLabel.setTextColor(Color.parseColor("#8BC34A")); // Активный цвет
+            textTimeLabel.setTextColor(Color.parseColor("#666666")); // Неактивный цвет
+
+        } else {
+            indicatorDate.setBackgroundResource(R.drawable.indicator_inactive);
+            indicatorTime.setBackgroundResource(R.drawable.indicator_active);
+            textDateLabel.setTextColor(Color.parseColor("#666666")); // Неактивный цвет
+            textTimeLabel.setTextColor(Color.parseColor("#8BC34A")); // Активный цвет
+        }
+        }
+    private String formatDateTime(int hour, int minute, int day, int month, int year) {
+        if (hour != -1){
+        return String.format("%02d:%02d %02d.%02d.%d",
+                hour, minute, day, month + 1, year);
+        }else {
+            return String.format("%02d.%02d.%d",
+                     day, month + 1, year);
+        }
+    }
+
+    private void updateDateTimeText(TextView textView, int hour, int minute, int day, int month, int year) {
+        textView.setText(formatDateTime(hour, minute, day, month, year));
+        textView.setVisibility(View.VISIBLE);
+    }
+}
