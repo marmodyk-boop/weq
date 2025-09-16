@@ -58,6 +58,7 @@ public class TasksFragment extends Fragment {
 
     private MaterialButton addTaskButton;
     private ListView listGroupView;
+    static  TasksFragment tasksFragment;
     private static HashMap<Integer, GroupView> listGroups;
     private static View root;
     private EditText findText;
@@ -69,6 +70,7 @@ public class TasksFragment extends Fragment {
 
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
+        tasksFragment = this;
         DashboardViewModel dashboardViewModel = new ViewModelProvider(this).get(DashboardViewModel.class);
         binding = FragmentTasksBinding.inflate(inflater, container, false);
         root = binding.getRoot();
@@ -84,6 +86,8 @@ public class TasksFragment extends Fragment {
         addTaskButton = binding.addTaskButton;
         expandableListViewExample = root.findViewById(R.id.expandableListViewSample);
         findText = binding.findTextEdit;
+        expandableListViewExample.setGroupIndicator(null);
+
 
         if (android.os.Build.VERSION.SDK_INT <
                 android.os.Build.VERSION_CODES.JELLY_BEAN_MR2) {
@@ -99,24 +103,21 @@ public class TasksFragment extends Fragment {
         expandableTitleList = new ArrayList<>(expandableDetailList.keySet());
         Collections.sort(expandableTitleList, new GroupView.Sortby());
 
-        expandableListAdapter = new CustomizedExpandableListAdapter(root.getContext(), expandableTitleList, expandableDetailList) {
+        CustomizedExpandableListAdapter adapter = new CustomizedExpandableListAdapter(root.getContext(), expandableTitleList, expandableDetailList);
+
+        // Устанавливаем ссылку на ExpandableListView
+        adapter.setExpandableListView(expandableListViewExample);
+
+        // Устанавливаем слушатель для добавления задач в группы
+        adapter.setOnAddTaskToGroupListener(new CustomizedExpandableListAdapter.OnAddTaskToGroupListener() {
             @Override
-            public View getChildView(int groupPosition, int childPosition, boolean isLastChild,
-                                     View convertView, ViewGroup parent) {
-                View view = super.getChildView(groupPosition, childPosition, isLastChild, convertView, parent);
-
-                // Анимация появления дочерних элементов
-                view.setAlpha(0f);
-                view.animate()
-                        .alpha(1f)
-                        .setDuration(ANIM_DURATION)
-                        .setStartDelay(childPosition * 50L)
-                        .start();
-
-                return view;
+            public void onAddTaskToGroup(GroupView group) {
+                // Создаем временную задачу с выбранной группой
+                openCreateTaskDialog(null,group);
             }
-        };
+        });
 
+        expandableListAdapter = adapter;
         expandableListViewExample.setAdapter(expandableListAdapter);
         expandGroups();
     }
@@ -141,7 +142,7 @@ public class TasksFragment extends Fragment {
                             .start())
                     .start();
 
-            openCreateTaskDialog(null);
+            openCreateTaskDialog(null, null);
         });
 
         expandableListViewExample.setOnGroupExpandListener(groupPosition -> {
@@ -192,7 +193,7 @@ public class TasksFragment extends Fragment {
         });
 
         expandableListViewExample.setOnChildClickListener((parent, v, groupPosition, childPosition, id) -> {
-            openCreateTaskDialog(expandableDetailList.get(expandableTitleList.get(groupPosition)).get(childPosition));
+            openCreateTaskDialog(expandableDetailList.get(expandableTitleList.get(groupPosition)).get(childPosition),null);
             return false;
         });
     }
@@ -328,8 +329,10 @@ public class TasksFragment extends Fragment {
 
         snackbar.show();
     }
-
-    private void openCreateTaskDialog(TasksView task) {
+    static void _openCreateTaskDialog(TasksView task, GroupView group) {
+        tasksFragment.openCreateTaskDialog(task,group);
+    }
+    private void openCreateTaskDialog(TasksView task, GroupView group) {
         final Dialog dialog = new Dialog(getActivity());
         dialog.setTitle("Создать задачу");
         dialog.setContentView(R.layout.create_new_task_form);
@@ -353,7 +356,23 @@ public class TasksFragment extends Fragment {
         }
 
         editText.requestFocus();
+        if (group != null){
+//            TextView idGroupText = dialog.findViewById(R.id.idGroup);
+            int groupId = group.getGroupId();
 
+
+            groupButton.setText(group.getGroupTitle());
+            idGroupTask.setText(String.valueOf(groupId));
+            int color = group.getGroupImageId();
+
+            groupButton.setIconResource(R.drawable.baseline_close_24);
+            colorButton.getBackground().setTint(color);
+            groupButton.getBackground().setTint(color);
+            notificateButton.getBackground().setTint(color);
+            editText.getBackground().mutate().setTint(color);
+            colorButton.setIconResource(0);
+
+        }
         notificateButton.setOnClickListener(v -> {
             if (notificateButton.getText().toString().equals("Напоминание")) {
                 openNotificationDialog(notificateButton);
@@ -595,8 +614,22 @@ public class TasksFragment extends Fragment {
 
         Collections.sort(filteredGroups, new GroupView.Sortby());
         expandableTitleList = filteredGroups;
-        expandableListAdapter = new CustomizedExpandableListAdapter(root.getContext(), expandableTitleList, expandableDetailList);
+//        expandableListAdapter = new CustomizedExpandableListAdapter(root.getContext(), expandableTitleList, expandableDetailList);
         expandableListViewExample.setAdapter(expandableListAdapter);
+
+        CustomizedExpandableListAdapter adapter = new CustomizedExpandableListAdapter(root.getContext(), expandableTitleList, expandableDetailList);
+
+        // Устанавливаем ссылку на ExpandableListView
+        adapter.setExpandableListView(expandableListViewExample);
+        expandableListAdapter = adapter;
+        expandableListViewExample.setAdapter(expandableListAdapter);
+        adapter.setOnAddTaskToGroupListener(new CustomizedExpandableListAdapter.OnAddTaskToGroupListener() {
+            @Override
+            public void onAddTaskToGroup(GroupView group) {
+                // Создаем временную задачу с выбранной группой
+                tasksFragment.openCreateTaskDialog(null,group);
+            }
+        });
 
         // Развертывание групп
         if(searchText.isEmpty()) {
@@ -807,7 +840,9 @@ public class TasksFragment extends Fragment {
                      day, month + 1, year);
         }
     }
-
+    public void openCreateTaskDialogForGroup(TasksView taskWithGroup) {
+        openCreateTaskDialog(taskWithGroup,null);
+    }
     private void updateDateTimeText(TextView textView, int hour, int minute, int day, int month, int year) {
         textView.setText(formatDateTime(hour, minute, day, month, year));
         textView.setVisibility(View.VISIBLE);
